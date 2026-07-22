@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sudoku</title>
+<style>
+  :root{
+    --paper:#f5f6f0;
+    --ink:#1f2a33;
+    --line-soft:#d6d9cd;
+    --line-hard:#9a9e90;
+    --pencil:#3e6259;
+    --accent:#d9a54c;
+    --accent-soft:#f2e2bd;
+    --wrong:#b1483f;
+    --wrong-soft:#f3dcd9;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:32px 16px;
+  }
+  .sheet{
+    width:100%;
+    max-width:420px;
+  }
+  header{
+    display:flex;
+    align-items:baseline;
+    justify-content:space-between;
+    margin-bottom:18px;
+  }
+  h1{
+    font-family:Georgia,"Iowan Old Style","Times New Roman",serif;
+    font-size:28px;
+    font-weight:600;
+    letter-spacing:0.01em;
+    margin:0;
+  }
+  .eyebrow{
+    font-size:11px;
+    letter-spacing:0.14em;
+    text-transform:uppercase;
+    color:var(--line-hard);
+  }
+  .status{
+    min-height:18px;
+    font-size:13px;
+    color:var(--pencil);
+    margin-bottom:10px;
+  }
+  .board{
+    --cell:42px;
+    display:grid;
+    grid-template-columns:repeat(9,var(--cell));
+    grid-template-rows:repeat(9,var(--cell));
+    border:2px solid var(--ink);
+    background:var(--line-soft);
+    gap:1px;
+    width:calc(var(--cell)*9 + 2px);
+    margin:0 auto;
+  }
+  .cell{
+    background:var(--paper);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    font-size:19px;
+    cursor:pointer;
+    user-select:none;
+    position:relative;
+  }
+  .cell.given{
+    font-weight:700;
+    color:var(--ink);
+    cursor:default;
+  }
+  .cell.entry{
+    color:var(--pencil);
+    font-weight:500;
+  }
+  .cell.selected{ background:var(--accent-soft); }
+  .cell.peer{ background:#ecece2; }
+  .cell.wrong{ background:var(--wrong-soft); color:var(--wrong); }
+  .cell:nth-child(9n+3){ border-right:2px solid var(--line-hard); }
+  .cell:nth-child(9n+6){ border-right:2px solid var(--line-hard); }
+  .cell:nth-child(n+19):nth-child(-n+27),
+  .cell:nth-child(n+46):nth-child(-n+54){ border-bottom:2px solid var(--line-hard); }
+
+  .controls{
+    margin-top:20px;
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px;
+  }
+  .diffs{
+    display:flex;
+    gap:6px;
+    margin-bottom:12px;
+  }
+  button{
+    font:inherit;
+    font-size:13px;
+    border:1px solid var(--line-hard);
+    background:var(--paper);
+    color:var(--ink);
+    padding:7px 12px;
+    cursor:pointer;
+    border-radius:3px;
+  }
+  button:hover{ background:var(--accent-soft); }
+  button.active{
+    background:var(--ink);
+    color:var(--paper);
+    border-color:var(--ink);
+  }
+  button:focus-visible, .cell:focus-visible{
+    outline:2px solid var(--pencil);
+    outline-offset:2px;
+  }
+  .primary{
+    background:var(--ink);
+    color:var(--paper);
+    border-color:var(--ink);
+  }
+  .primary:hover{ background:var(--pencil); border-color:var(--pencil); }
+
+  @media (max-width:400px){
+    .board{ --cell:34px; }
+    .cell{ font-size:16px; }
+  }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <header>
+    <div>
+      <div class="eyebrow">Number puzzle</div>
+      <h1>Sudoku</h1>
+    </div>
+  </header>
+
+  <div class="diffs" role="group" aria-label="Difficulty">
+    <button data-diff="easy">Easy</button>
+    <button data-diff="medium" class="active">Medium</button>
+    <button data-diff="hard">Hard</button>
+  </div>
+
+  <div class="status" id="status" aria-live="polite">Shuffling a new puzzle&hellip;</div>
+
+  <div class="board" id="board" role="grid" aria-label="Sudoku board"></div>
+
+  <div class="controls">
+    <button class="primary" id="newBtn">New puzzle</button>
+    <button id="checkBtn">Check</button>
+    <button id="solveBtn">Solve</button>
+    <button id="clearBtn">Clear</button>
+  </div>
+</div>
+
+<script>
+// ---- Engine (ported from sudoku.py, verified separately with node) ----
+function candidates(board, r, c) {
+  if (board[r][c] !== 0) return new Set();
+  const used = new Set(board[r]);
+  for (let i = 0; i < 9; i++) used.add(board[i][c]);
+  const br = 3 * Math.floor(r / 3), bc = 3 * Math.floor(c / 3);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) used.add(board[br + i][bc + j]);
+  const out = new Set();
+  for (let v = 1; v <= 9; v++) if (!used.has(v)) out.add(v);
+  return out;
+}
+function findBestCell(board) {
+  let best = null;
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+    if (board[r][c] === 0) {
+      const cands = candidates(board, r, c);
+      if (best === null || cands.size < best.cands.size) best = { r, c, cands };
+      if (cands.size === 0) return best;
+    }
+  }
+  return best;
+}
+function isConsistent(board) {
+  for (let i = 0; i < 9; i++) {
+    const row = board[i].filter(v => v !== 0);
+    const col = []; for (let r = 0; r < 9; r++) if (board[r][i] !== 0) col.push(board[r][i]);
+    if (new Set(row).size !== row.length || new Set(col).size !== col.length) return false;
+  }
+  for (let br = 0; br < 9; br += 3) for (let bc = 0; bc < 9; bc += 3) {
+    const box = [];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const v = board[br+i][bc+j]; if (v !== 0) box.push(v); }
+    if (new Set(box).size !== box.length) return false;
+  }
+  return true;
+}
+function cloneBoard(b){ return b.map(row => row.slice()); }
+function solve(board, countLimit = 1) {
+  if (!isConsistent(board)) return [];
+  const solutions = [];
+  function backtrack() {
+    if (solutions.length >= countLimit) return;
+    const cell = findBestCell(board);
+    if (cell === null) { solutions.push(cloneBoard(board)); return; }
+    const { r, c, cands } = cell;
+    for (const val of cands) {
+      board[r][c] = val;
+      backtrack();
+      board[r][c] = 0;
+      if (solutions.length >= countLimit) return;
+    }
+  }
+  backtrack();
+  return solutions;
+}
+function countSolutions(board, limit = 2){ return solve(cloneBoard(board), limit).length; }
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; }
+  return a;
+}
+function fullSolvedBoard() {
+  const board = Array.from({length:9}, () => new Array(9).fill(0));
+  function backtrack() {
+    const cell = findBestCell(board);
+    if (cell === null) return true;
+    const { r, c, cands } = cell;
+    for (const val of shuffle(Array.from(cands))) {
+      board[r][c] = val;
+      if (backtrack()) return true;
+      board[r][c] = 0;
+    }
+    return false;
+  }
+  backtrack();
+  return board;
+}
+const DIFFICULTY_GIVENS = { easy: 36, medium: 30, hard: 24 };
+function generate(difficulty) {
+  const solved = fullSolvedBoard();
+  const puzzle = cloneBoard(solved);
+  const target = DIFFICULTY_GIVENS[difficulty];
+  const cells = shuffle(Array.from({length:81}, (_,i) => [Math.floor(i/9), i%9]));
+  let givens = 81;
+  for (const [r,c] of cells) {
+    if (givens <= target) break;
+    const backup = puzzle[r][c];
+    puzzle[r][c] = 0;
+    if (countSolutions(puzzle, 2) !== 1) puzzle[r][c] = backup;
+    else givens -= 1;
+  }
+  return { puzzle, solved };
+}
+
+// ---- UI ----
+const boardEl = document.getElementById('board');
+const statusEl = document.getElementById('status');
+const cells = [];
+for (let i = 0; i < 81; i++) {
+  const div = document.createElement('div');
+  div.className = 'cell';
+  div.tabIndex = 0;
+  div.setAttribute('role','gridcell');
+  const r = Math.floor(i/9), c = i%9;
+  div.addEventListener('click', () => selectCell(r,c));
+  boardEl.appendChild(div);
+  cells.push(div);
+}
+
+let state = { puzzle: null, solution: null, user: null, given: null, selected: null, difficulty: 'medium' };
+
+function newPuzzle(difficulty) {
+  state.difficulty = difficulty;
+  statusEl.textContent = 'Shuffling a new puzzle\u2026';
+  setTimeout(() => {
+    const { puzzle, solved } = generate(difficulty);
+    state.puzzle = puzzle;
+    state.solution = solved;
+    state.user = cloneBoard(puzzle);
+    state.given = puzzle.map(row => row.map(v => v !== 0));
+    state.selected = null;
+    const count = puzzle.flat().filter(v => v !== 0).length;
+    statusEl.textContent = `New ${difficulty} puzzle \u2014 ${count} cells given.`;
+    render();
+  }, 10);
+}
+
+function selectCell(r, c) {
+  state.selected = [r, c];
+  render();
+}
+
+function render() {
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+    const idx = r*9 + c;
+    const el = cells[idx];
+    const v = state.user[r][c];
+    el.textContent = v === 0 ? '' : v;
+    el.classList.toggle('given', state.given[r][c]);
+    el.classList.toggle('entry', !state.given[r][c] && v !== 0);
+    const sel = state.selected;
+    el.classList.toggle('selected', !!sel && sel[0] === r && sel[1] === c);
+    const isPeer = !!sel && !(sel[0]===r && sel[1]===c) &&
+      (sel[0] === r || sel[1] === c ||
+       (Math.floor(sel[0]/3) === Math.floor(r/3) && Math.floor(sel[1]/3) === Math.floor(c/3)));
+    el.classList.toggle('peer', isPeer);
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!state.selected) return;
+  const [r, c] = state.selected;
+  if (state.given[r][c]) return;
+  if (e.key >= '1' && e.key <= '9') {
+    state.user[r][c] = parseInt(e.key, 10);
+    cells[r*9+c].classList.remove('wrong');
+    render();
+  } else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') {
+    state.user[r][c] = 0;
+    cells[r*9+c].classList.remove('wrong');
+    render();
+  }
+});
+
+document.querySelectorAll('.diffs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.diffs button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    newPuzzle(btn.dataset.diff);
+  });
+});
+
+document.getElementById('newBtn').addEventListener('click', () => newPuzzle(state.difficulty));
+
+document.getElementById('checkBtn').addEventListener('click', () => {
+  let wrong = 0, filled = 0, blanks = 0;
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+    const el = cells[r*9+c];
+    el.classList.remove('wrong');
+    if (state.given[r][c]) continue;
+    if (state.user[r][c] === 0) { blanks++; continue; }
+    filled++;
+    if (state.user[r][c] !== state.solution[r][c]) { el.classList.add('wrong'); wrong++; }
+  }
+  if (wrong === 0 && blanks === 0) statusEl.textContent = 'Solved \u2014 nice work.';
+  else if (wrong === 0) statusEl.textContent = `Looking good so far \u2014 ${blanks} cells left.`;
+  else statusEl.textContent = `${wrong} cell${wrong===1?'':'s'} need${wrong===1?'s':''} another look.`;
+});
+
+document.getElementById('solveBtn').addEventListener('click', () => {
+  state.user = cloneBoard(state.solution);
+  cells.forEach(el => el.classList.remove('wrong'));
+  statusEl.textContent = 'Solved for you.';
+  render();
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  state.user = cloneBoard(state.puzzle);
+  state.selected = null;
+  cells.forEach(el => el.classList.remove('wrong'));
+  statusEl.textContent = 'Board cleared \u2014 givens kept.';
+  render();
+});
+
+newPuzzle('medium');
+</script>
+</body>
+</html>
